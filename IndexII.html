@@ -137,6 +137,8 @@
         const QR_MODE_KEY = 'woundcare_qr_mode_v2';
         const CUSTOM_WOUND_TYPES_KEY = 'woundcare_custom_wound_types_v1';
         const CUSTOM_BODY_LOCATIONS_KEY = 'woundcare_custom_body_locations_v1';
+        const STAFF_PASSWORD = '1669';
+        const STAFF_AUTH_KEY = 'woundcare_staff_auth_session';
 
         // Firebase Configuration
         const DEFAULT_FIREBASE_CONFIG = {
@@ -1178,16 +1180,17 @@
             const [toast, setToast] = useState({ show: false, message: '', type: 'success' });
             const [validationErrors, setValidationErrors] = useState([]);
 
-            // Staff Authentication State (Firebase Authentication)
-            const [staffUser, setStaffUser] = useState(null);
-            const [authReady, setAuthReady] = useState(false);
-            const [authRef, setAuthRef] = useState(null);
-            const [staffEmailInput, setStaffEmailInput] = useState('');
+            // Staff Authentication State (4-Digit PIN)
+            const [isStaffAuthenticated, setIsStaffAuthenticated] = useState(() => {
+                try {
+                    return sessionStorage.getItem(STAFF_AUTH_KEY) === 'true';
+                } catch (e) {
+                    return false;
+                }
+            });
             const [staffPasswordInput, setStaffPasswordInput] = useState('');
-            const [authLoading, setAuthLoading] = useState(false);
             const [authError, setAuthError] = useState('');
             const [showPassword, setShowPassword] = useState(false);
-            const isStaffAuthenticated = Boolean(staffUser);
 
             // Firebase Config State
             const [firebaseConfig, setFirebaseConfig] = useState(() => {
@@ -1280,17 +1283,15 @@
                 return defaultAppointment;
             });
 
-            // Initialize Firebase App, Auth Listener & Connection Monitor
+            // Initialize Firebase App & Connection Monitor
             useEffect(() => {
                 let cancelled = false;
-                let unsubscribeAuth = null;
                 let connectedRef = null;
                 let handleConnected = null;
 
                 const initFirebase = async () => {
                     try {
                         if (!firebaseConfig || (!firebaseConfig.databaseURL && !firebaseConfig.projectId)) {
-                            if (!cancelled) setAuthReady(true);
                             return;
                         }
 
@@ -1311,17 +1312,8 @@
 
                         if (cancelled) return;
 
-                        const auth = firebase.auth();
                         const db = firebase.database();
-                        setAuthRef(auth);
                         setDbRef(db);
-
-                        unsubscribeAuth = auth.onAuthStateChanged((user) => {
-                            if (!cancelled) {
-                                setStaffUser(user);
-                                setAuthReady(true);
-                            }
-                        });
 
                         // Connection State Monitor
                         connectedRef = db.ref('.info/connected');
@@ -1335,7 +1327,6 @@
                         console.error("Firebase init error:", err);
                         if (!cancelled) {
                             setDbConnected(false);
-                            setAuthReady(true);
                         }
                     }
                 };
@@ -1344,7 +1335,6 @@
 
                 return () => {
                     cancelled = true;
-                    if (unsubscribeAuth) unsubscribeAuth();
                     if (connectedRef && handleConnected) connectedRef.off('value', handleConnected);
                 };
             }, [firebaseConfig]);
@@ -1537,61 +1527,31 @@
                 setTimeout(() => setToast({ show: false, message: '', type: 'success' }), 3500);
             };
 
-            const handleStaffLogin = async (e) => {
+            const handleStaffLogin = (e) => {
                 if (e) e.preventDefault();
-                const email = staffEmailInput.trim();
-                const password = staffPasswordInput;
-
-                if (!email || !password) {
-                    setAuthError("กรุณากรอกอีเมลและรหัสผ่านให้ครบถ้วน");
-                    return;
-                }
-                if (!authRef) {
-                    setAuthError("ระบบยืนยันตัวตน Firebase ยังไม่พร้อมใช้งาน");
-                    return;
-                }
-
-                setAuthLoading(true);
-                setAuthError('');
-                try {
-                    await authRef.signInWithEmailAndPassword(email, password);
+                if (staffPasswordInput.trim() === STAFF_PASSWORD) {
+                    try {
+                        sessionStorage.setItem(STAFF_AUTH_KEY, 'true');
+                    } catch (err) {}
+                    setIsStaffAuthenticated(true);
+                    setAuthError('');
                     setStaffPasswordInput('');
                     showNotification("เข้าสู่ระบบเจ้าหน้าที่เรียบร้อย ✓", "success");
-                } catch (err) {
-                    console.error("Firebase login error:", err);
-                    const code = err && err.code ? err.code : '';
-                    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-                        setAuthError("อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง");
-                    } else if (code === 'auth/invalid-email') {
-                        setAuthError("รูปแบบอีเมลไม่ถูกต้อง");
-                    } else if (code === 'auth/too-many-requests') {
-                        setAuthError("พยายามเข้าสู่ระบบผิดหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่");
-                    } else if (code === 'auth/operation-not-allowed') {
-                        setAuthError("ยังไม่ได้เปิดใช้งาน Email/Password Sign-in ใน Firebase Console");
-                    } else if (code === 'auth/network-request-failed') {
-                        setAuthError("ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้ กรุณาตรวจสอบเครือข่าย");
-                    } else {
-                        setAuthError(`เข้าสู่ระบบไม่สำเร็จ: ${err.message || 'กรุณาลองใหม่'}`);
-                    }
-                } finally {
-                    setAuthLoading(false);
+                } else {
+                    setAuthError("รหัสผ่าน 4 หลักไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง");
                 }
             };
 
-            const handleStaffLogout = async () => {
+            const handleStaffLogout = () => {
                 try {
-                    if (authRef) {
-                        await authRef.signOut();
-                    }
-                    setStaffPasswordInput('');
-                    setAuthError('');
-                    setRealtimeRegistry([]);
-                    setPatientHistory([]);
-                    showNotification("ออกจากระบบเจ้าหน้าที่แล้ว", "info");
-                } catch (err) {
-                    console.error("Logout error:", err);
-                    showNotification("ออกจากระบบไม่สำเร็จ: " + err.message, "error");
-                }
+                    sessionStorage.removeItem(STAFF_AUTH_KEY);
+                } catch (err) {}
+                setIsStaffAuthenticated(false);
+                setStaffPasswordInput('');
+                setAuthError('');
+                setRealtimeRegistry([]);
+                setPatientHistory([]);
+                showNotification("ออกจากระบบเจ้าหน้าที่แล้ว", "info");
             };
 
             const clearDraft = () => {
@@ -1935,17 +1895,6 @@
                 }
             };
 
-            if (!authReady) {
-                return (
-                    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 flex flex-col justify-center items-center p-4 font-['Sarabun']">
-                        <div className="bg-white/95 backdrop-blur-md rounded-3xl px-8 py-6 shadow-2xl flex items-center gap-4">
-                            <div className="w-6 h-6 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin"></div>
-                            <span className="font-black text-slate-700 text-sm">กำลังตรวจสอบสถานะการเข้าสู่ระบบ...</span>
-                        </div>
-                    </div>
-                );
-            }
-
             if (!isStaffAuthenticated) {
                 return (
                     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 flex flex-col justify-center items-center p-4 font-['Sarabun'] relative overflow-hidden">
@@ -1962,45 +1911,29 @@
                                 <h2 className="text-2xl font-black text-slate-800 tracking-tight">ระบบใบนัดโรงพยาบาล</h2>
                                 <p className="text-xs font-bold text-emerald-700 uppercase tracking-widest mt-1">โรงพยาบาลเจาะไอร้อง (Choairong Hospital)</p>
                                 <div className="inline-flex items-center gap-1.5 mt-3 px-3.5 py-1.5 bg-slate-100 rounded-full text-slate-600 text-[11px] font-bold">
-                                    <span>🔒</span> สำหรับเจ้าหน้าที่ทางการแพทย์เท่านั้น (Firebase Auth)
+                                    <span>🔒</span> สำหรับเจ้าหน้าที่ทางการแพทย์เท่านั้น
                                 </div>
                             </div>
 
-                            {/* Firebase Email/Password Login Form */}
+                            {/* 4-Digit Staff PIN Login Form */}
                             <form onSubmit={handleStaffLogin} className="space-y-4">
                                 <div>
-                                    <label className="block text-xs font-black text-slate-700 uppercase tracking-wider mb-1.5">
-                                        อีเมลเจ้าหน้าที่ (Staff Email)
-                                    </label>
-                                    <input
-                                        type="email"
-                                        autoComplete="username"
-                                        value={staffEmailInput}
-                                        onChange={(e) => {
-                                            setStaffEmailInput(e.target.value);
-                                            if (authError) setAuthError('');
-                                        }}
-                                        placeholder="nurse@hospital.go.th"
-                                        autoFocus
-                                        className="w-full px-4 py-3.5 bg-slate-50 border-2 border-slate-200 focus:border-emerald-500 focus:bg-white rounded-2xl text-sm font-bold text-slate-800 outline-none transition-all placeholder:text-slate-400 placeholder:font-normal"
-                                    />
-                                </div>
-
-                                <div>
-                                    <label className="block text-xs font-black text-slate-700 uppercase tracking-wider mb-1.5">
-                                        รหัสผ่าน (Password)
+                                    <label className="block text-xs font-black text-slate-700 uppercase tracking-wider mb-2 text-center">
+                                        รหัสผ่านเจ้าหน้าที่ 4 หลัก (Staff PIN)
                                     </label>
                                     <div className="relative">
                                         <input
                                             type={showPassword ? "text" : "password"}
-                                            autoComplete="current-password"
+                                            inputMode="numeric"
+                                            maxLength={4}
                                             value={staffPasswordInput}
                                             onChange={(e) => {
-                                                setStaffPasswordInput(e.target.value);
+                                                setStaffPasswordInput(e.target.value.replace(/\D/g, '').slice(0, 4));
                                                 if (authError) setAuthError('');
                                             }}
-                                            placeholder="กรอกรหัสผ่านเพื่อเข้าใช้งาน..."
-                                            className="w-full pl-4 pr-12 py-3.5 bg-slate-50 border-2 border-slate-200 focus:border-emerald-500 focus:bg-white rounded-2xl text-base font-black tracking-wider text-slate-800 outline-none transition-all placeholder:text-slate-400 placeholder:font-normal"
+                                            placeholder="••••"
+                                            autoFocus
+                                            className="w-full px-12 py-3.5 bg-slate-50 border-2 border-slate-200 focus:border-emerald-500 focus:bg-white rounded-2xl text-2xl font-mono font-black tracking-[0.6em] text-center text-slate-800 outline-none transition-all placeholder:text-slate-300 placeholder:tracking-[0.5em]"
                                         />
                                         <button
                                             type="button"
@@ -2020,27 +1953,14 @@
 
                                 <button
                                     type="submit"
-                                    disabled={authLoading}
-                                    className="w-full py-3.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-60 text-white font-black text-sm rounded-2xl shadow-lg shadow-emerald-600/30 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
+                                    className="w-full py-3.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-black text-sm rounded-2xl shadow-lg shadow-emerald-600/30 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
                                 >
-                                    {authLoading ? (
-                                        <>
-                                            <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                                            <span>กำลังเข้าสู่ระบบ...</span>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <span>🔓</span> เข้าสู่ระบบเจ้าหน้าที่
-                                        </>
-                                    )}
+                                    <span>🔓</span> เข้าสู่ระบบเจ้าหน้าที่
                                 </button>
                             </form>
 
-                            <div className="mt-5 pt-4 border-t border-slate-100 text-center space-y-1">
-                                <div className="text-[11px] text-slate-500 font-bold">
-                                    ใช้บัญชี Email/Password ที่สร้างไว้ใน Firebase Authentication
-                                </div>
-                                <div className="text-[10px] text-slate-400 font-bold">
+                            <div className="mt-5 pt-4 border-t border-slate-100 text-center">
+                                <div className="text-[11px] text-slate-400 font-bold">
                                     Wound Care & Vaccination Appointment System
                                 </div>
                             </div>
@@ -2206,7 +2126,7 @@
                                         </span>
                                     </div>
                                     <div className="text-[11px] text-slate-500 font-bold mt-1 tracking-wider">
-                                        Hospital Appointment Card {staffUser?.email ? `• ${staffUser.email}` : '(Firebase Edition)'}
+                                        Hospital Appointment Card (Firebase Edition)
                                     </div>
                                 </div>
                             </div>
