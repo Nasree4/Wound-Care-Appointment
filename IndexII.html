@@ -15,6 +15,7 @@
     
     <!-- Firebase SDK (Compat 10.8.0) -->
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
     
     <!-- PapaParse for fast client-side CSV parsing -->
@@ -134,8 +135,8 @@
         const FIREBASE_CONFIG_KEY = 'woundcare_firebase_config_v2';
         const PORTAL_URL_KEY = 'woundcare_portal_url_v2';
         const QR_MODE_KEY = 'woundcare_qr_mode_v2';
-        const STAFF_PASSWORD = '1669';
-        const STAFF_AUTH_KEY = 'woundcare_staff_auth_session';
+        const CUSTOM_WOUND_TYPES_KEY = 'woundcare_custom_wound_types_v1';
+        const CUSTOM_BODY_LOCATIONS_KEY = 'woundcare_custom_body_locations_v1';
 
         // Firebase Configuration
         const DEFAULT_FIREBASE_CONFIG = {
@@ -734,7 +735,63 @@
             );
         };
 
-        // Instant-Scan High Precision QR Code Component
+        // Offline / Client-side QR Code Generator (prevents sending patient data to 3rd-party APIs)
+        const generateOfflineQrDataUrl = (text) => {
+            if (!text || typeof window === 'undefined' || typeof window.QRCode === 'undefined') {
+                return null;
+            }
+
+            const levels = [
+                window.QRCode.CorrectLevel.L,
+                window.QRCode.CorrectLevel.M,
+                window.QRCode.CorrectLevel.Q
+            ];
+
+            for (const level of levels) {
+                const tempDiv = document.createElement('div');
+                try {
+                    new window.QRCode(tempDiv, {
+                        text,
+                        width: 256,
+                        height: 256,
+                        colorDark: '#000000',
+                        colorLight: '#ffffff',
+                        correctLevel: level
+                    });
+
+                    const srcCanvas = tempDiv.querySelector('canvas');
+                    if (srcCanvas) {
+                        const quietZone = 16; // White margin so A6 printed QR codes scan reliably
+                        const outCanvas = document.createElement('canvas');
+                        outCanvas.width = srcCanvas.width + quietZone * 2;
+                        outCanvas.height = srcCanvas.height + quietZone * 2;
+                        const ctx = outCanvas.getContext('2d');
+                        if (ctx) {
+                            ctx.fillStyle = '#ffffff';
+                            ctx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+                            ctx.imageSmoothingEnabled = false;
+                            ctx.drawImage(srcCanvas, quietZone, quietZone);
+                            return outCanvas.toDataURL('image/png');
+                        }
+                        return srcCanvas.toDataURL('image/png');
+                    }
+
+                    const srcImg = tempDiv.querySelector('img');
+                    if (srcImg && srcImg.src) {
+                        return srcImg.src;
+                    }
+                } catch (err) {
+                    // Retry with another error-correction level if qrcodejs hits a version boundary limit
+                    console.warn('Offline QR generation retry:', err);
+                } finally {
+                    tempDiv.innerHTML = '';
+                }
+            }
+
+            return null;
+        };
+
+        // Instant-Scan High Precision Offline QR Code Component
         const GoogleCalendarQR = ({ appt, patient, isWoundCareOnly, isDenseMode, portalUrl, qrMode }) => {
             let targetDate = null;
             let eventType = '';
@@ -749,7 +806,7 @@
                 eventType = targetDose ? `${targetDose.label}` : 'นัดฉีดวัคซีน';
             }
 
-            if (!targetDate && (!appt.calculatedDates || appt.calculatedDates.length === 0)) return null;
+            const hasValidTarget = Boolean(targetDate || (appt.calculatedDates && appt.calculatedDates.length > 0));
 
             const patientHn = patient ? safeStr(patient.hn) : '';
             const patientName = patient ? `${safeStr(patient.pname)}${safeStr(patient.fname)} ${safeStr(patient.lname)}`.trim() : '';
@@ -763,48 +820,65 @@
             let rawTargetUrl = '';
             const isPortal = Boolean(effectivePortalUrl && (qrMode === 'portal' || !qrMode));
 
-            if (isPortal) {
-                // ULTRA-COMPACT URL (<80 chars -> Version 2 chunky QR)
-                const queryParams = new URLSearchParams();
-                if (patientHn) queryParams.set('h', patientHn);
-                if (patientName) queryParams.set('n', patientName);
-                if (appt.stitchRemovalDate) queryParams.set('s', appt.stitchRemovalDate);
-                if (appt.woundType) queryParams.set('w', appt.woundType.split(' ')[0]);
-                if (appt.woundLocation) queryParams.set('loc', appt.woundLocation.split(' ')[0]);
-                if (appt.dressingFrequency) queryParams.set('f', appt.dressingFrequency);
-                if (appt.stitchCount) queryParams.set('c', appt.stitchCount);
-                if (appt.privilege) queryParams.set('pr', appt.privilege.split(' ')[0]);
-                if (appt.weight) queryParams.set('wt', appt.weight);
-                if (appt.visitDate) queryParams.set('d', appt.visitDate);
-                const vList = (appt.calculatedDates || []).map(d => `${d.label.replace(/\s+/g, '')}:${d.date}`).join(',');
-                if (vList) queryParams.set('v', vList);
+            if (hasValidTarget) {
+                if (isPortal) {
+                    // ULTRA-COMPACT URL (<80 chars -> Version 2 chunky QR)
+                    const queryParams = new URLSearchParams();
+                    if (patientHn) queryParams.set('h', patientHn);
+                    if (patientName) queryParams.set('n', patientName);
+                    if (appt.stitchRemovalDate) queryParams.set('s', appt.stitchRemovalDate);
+                    if (appt.woundType) queryParams.set('w', appt.woundType.split(' ')[0]);
+                    if (appt.woundLocation) queryParams.set('loc', appt.woundLocation.split(' ')[0]);
+                    if (appt.dressingFrequency) queryParams.set('f', appt.dressingFrequency);
+                    if (appt.stitchCount) queryParams.set('c', appt.stitchCount);
+                    if (appt.privilege) queryParams.set('pr', appt.privilege.split(' ')[0]);
+                    if (appt.weight) queryParams.set('wt', appt.weight);
+                    if (appt.visitDate) queryParams.set('d', appt.visitDate);
+                    const vList = (appt.calculatedDates || []).map(d => `${d.label.replace(/\s+/g, '')}:${d.date}`).join(',');
+                    if (vList) queryParams.set('v', vList);
 
-                const separator = effectivePortalUrl.includes('?') ? '&' : '?';
-                rawTargetUrl = `${effectivePortalUrl}${separator}${queryParams.toString()}`;
-            } else {
-                // SUPER LIGHTWEIGHT Direct Google Calendar URL (<120 chars -> Version 3 chunky QR)
-                const cleanDate = targetDate ? targetDate.replace(/-/g, '') : '';
-                const dateParam = `${cleanDate}T083000/${cleanDate}T160000`;
-                const title = `นัด ${eventType || 'รพ.เจาะไอร้อง'} (${patientHn || '-'})`;
-                const details = `HN: ${patientHn} ${patientName} รพ.เจาะไอร้อง`;
+                    const separator = effectivePortalUrl.includes('?') ? '&' : '?';
+                    rawTargetUrl = `${effectivePortalUrl}${separator}${queryParams.toString()}`;
+                } else {
+                    // SUPER LIGHTWEIGHT Direct Google Calendar URL (<120 chars -> Version 3 chunky QR)
+                    const cleanDate = targetDate ? targetDate.replace(/-/g, '') : '';
+                    const dateParam = `${cleanDate}T083000/${cleanDate}T160000`;
+                    const title = `นัด ${eventType || 'รพ.เจาะไอร้อง'} (${patientHn || '-'})`;
+                    const details = `HN: ${patientHn} ${patientName} รพ.เจาะไอร้อง`;
 
-                rawTargetUrl = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(title)}&dates=${dateParam}&location=${encodeURIComponent('รพ.เจาะไอร้อง')}&details=${encodeURIComponent(details)}`;
+                    rawTargetUrl = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(title)}&dates=${dateParam}&location=${encodeURIComponent('รพ.เจาะไอร้อง')}&details=${encodeURIComponent(details)}`;
+                }
             }
 
+            const [qrDataUrl, setQrDataUrl] = useState(null);
+
+            useEffect(() => {
+                if (!rawTargetUrl) {
+                    setQrDataUrl(null);
+                    return;
+                }
+                setQrDataUrl(generateOfflineQrDataUrl(rawTargetUrl));
+            }, [rawTargetUrl]);
+
+            if (!hasValidTarget) return null;
+
             const qrSizePx = isWoundCareOnly ? 88 : (isDenseMode ? 64 : 76);
-            const primaryQrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=3&ecc=L&data=${encodeURIComponent(rawTargetUrl)}`;
-            const backupQrUrl = `https://quickchart.io/qr?size=280&margin=3&ecLevel=L&text=${encodeURIComponent(rawTargetUrl)}`;
 
             return (
                 <div className="flex flex-col items-center justify-center p-1 bg-white border border-black rounded-[6px] shadow-sm shrink-0">
-                    <div className="bg-white p-0.5 rounded flex items-center justify-center overflow-hidden" style={{ width: `${qrSizePx}px`, height: `${qrSizePx}px` }}>
-                        <img 
-                            src={primaryQrUrl} 
-                            alt="Calendar QR" 
-                            style={{ width: `${qrSizePx}px`, height: `${qrSizePx}px` }} 
-                            className="object-contain block"
-                            onError={(e) => { e.target.src = backupQrUrl; }}
-                        />
+                    <div className="bg-white rounded flex items-center justify-center overflow-hidden" style={{ width: `${qrSizePx}px`, height: `${qrSizePx}px` }}>
+                        {qrDataUrl ? (
+                            <img 
+                                src={qrDataUrl} 
+                                alt="Calendar QR" 
+                                style={{ width: `${qrSizePx}px`, height: `${qrSizePx}px`, imageRendering: 'pixelated' }} 
+                                className="object-contain block"
+                            />
+                        ) : (
+                            <div className="text-[8px] font-bold text-slate-400 text-center leading-tight px-1">
+                                QR ไม่พร้อมใช้งาน
+                            </div>
+                        )}
                     </div>
                     <div className="text-[7.5px] font-black uppercase text-center mt-0.5 tracking-tight leading-none text-black whitespace-nowrap">
                         {isPortal ? '📱 ใบนัดดิจิทัล' : '📅 สแกนลงปฏิทิน'}
@@ -1104,17 +1178,16 @@
             const [toast, setToast] = useState({ show: false, message: '', type: 'success' });
             const [validationErrors, setValidationErrors] = useState([]);
 
-            // Staff Authentication State
-            const [isStaffAuthenticated, setIsStaffAuthenticated] = useState(() => {
-                try {
-                    return sessionStorage.getItem(STAFF_AUTH_KEY) === 'true';
-                } catch (e) {
-                    return false;
-                }
-            });
+            // Staff Authentication State (Firebase Authentication)
+            const [staffUser, setStaffUser] = useState(null);
+            const [authReady, setAuthReady] = useState(false);
+            const [authRef, setAuthRef] = useState(null);
+            const [staffEmailInput, setStaffEmailInput] = useState('');
             const [staffPasswordInput, setStaffPasswordInput] = useState('');
+            const [authLoading, setAuthLoading] = useState(false);
             const [authError, setAuthError] = useState('');
             const [showPassword, setShowPassword] = useState(false);
+            const isStaffAuthenticated = Boolean(staffUser);
 
             // Firebase Config State
             const [firebaseConfig, setFirebaseConfig] = useState(() => {
@@ -1135,10 +1208,11 @@
                 return localStorage.getItem(QR_MODE_KEY) || 'portal';
             });
 
-            // Realtime Appointments & Patient History
+            // Realtime Appointments, Patient History & Manual Modal
             const [realtimeRegistry, setRealtimeRegistry] = useState([]);
             const [patientHistory, setPatientHistory] = useState([]);
             const [showHistoryModal, setShowHistoryModal] = useState(false);
+            const [showManualModal, setShowManualModal] = useState(false);
 
             // Filter for Registry page
             const [filterStartDate, setFilterStartDate] = useState(() => new Date().toLocaleDateString('en-CA'));
@@ -1151,6 +1225,51 @@
             // Schedules
             const [dtSchedule, setDtSchedule] = useState('none'); 
             const [pcecSchedule, setPcecSchedule] = useState('none');
+            const skipNextVaccineCalcRef = useRef(false);
+
+            // Custom Dropdown Options (Wound Types & Body Locations)
+            const [customWoundTypes, setCustomWoundTypes] = useState(() => {
+                try {
+                    const saved = localStorage.getItem(CUSTOM_WOUND_TYPES_KEY);
+                    const parsed = saved ? JSON.parse(saved) : [];
+                    return Array.isArray(parsed) ? parsed.filter(v => typeof v === 'string' && v.trim()) : [];
+                } catch (e) {
+                    return [];
+                }
+            });
+            const [customBodyLocations, setCustomBodyLocations] = useState(() => {
+                try {
+                    const saved = localStorage.getItem(CUSTOM_BODY_LOCATIONS_KEY);
+                    const parsed = saved ? JSON.parse(saved) : [];
+                    return Array.isArray(parsed) ? parsed.filter(v => typeof v === 'string' && v.trim()) : [];
+                } catch (e) {
+                    return [];
+                }
+            });
+            const [addingOptionType, setAddingOptionType] = useState(null); // null | 'woundType' | 'woundLocation'
+            const [newOptionInput, setNewOptionInput] = useState('');
+
+            const allWoundTypes = useMemo(() => {
+                const seen = new Set(WOUND_TYPES.map(v => v.toLowerCase()));
+                const extras = customWoundTypes.filter(v => {
+                    const key = v.trim().toLowerCase();
+                    if (!key || seen.has(key)) return false;
+                    seen.add(key);
+                    return true;
+                });
+                return [...WOUND_TYPES, ...extras];
+            }, [customWoundTypes]);
+
+            const allBodyLocations = useMemo(() => {
+                const seen = new Set(BODY_LOCATIONS.map(v => v.toLowerCase()));
+                const extras = customBodyLocations.filter(v => {
+                    const key = v.trim().toLowerCase();
+                    if (!key || seen.has(key)) return false;
+                    seen.add(key);
+                    return true;
+                });
+                return [...BODY_LOCATIONS, ...extras];
+            }, [customBodyLocations]);
 
             // Appointment Draft
             const [appointment, setAppointment] = useState(() => {
@@ -1161,58 +1280,222 @@
                 return defaultAppointment;
             });
 
-            // Initialize Firebase App
+            // Initialize Firebase App, Auth Listener & Connection Monitor
             useEffect(() => {
-                try {
-                    if (!firebase.apps.length) {
-                        if (firebaseConfig && (firebaseConfig.databaseURL || firebaseConfig.projectId)) {
-                            firebase.initializeApp(firebaseConfig);
+                let cancelled = false;
+                let unsubscribeAuth = null;
+                let connectedRef = null;
+                let handleConnected = null;
+
+                const initFirebase = async () => {
+                    try {
+                        if (!firebaseConfig || (!firebaseConfig.databaseURL && !firebaseConfig.projectId)) {
+                            if (!cancelled) setAuthReady(true);
+                            return;
                         }
-                    } else {
-                        // Re-initialize if config changed
-                        const currentApp = firebase.app();
-                        if (currentApp.options.databaseURL !== firebaseConfig.databaseURL) {
-                            currentApp.delete().then(() => {
+
+                        if (!firebase.apps.length) {
+                            firebase.initializeApp(firebaseConfig);
+                        } else {
+                            // Re-initialize cleanly if config changed
+                            const currentApp = firebase.app();
+                            if (
+                                currentApp.options.databaseURL !== firebaseConfig.databaseURL ||
+                                currentApp.options.apiKey !== firebaseConfig.apiKey
+                            ) {
+                                await currentApp.delete();
+                                if (cancelled) return;
                                 firebase.initializeApp(firebaseConfig);
-                            });
+                            }
+                        }
+
+                        if (cancelled) return;
+
+                        const auth = firebase.auth();
+                        const db = firebase.database();
+                        setAuthRef(auth);
+                        setDbRef(db);
+
+                        unsubscribeAuth = auth.onAuthStateChanged((user) => {
+                            if (!cancelled) {
+                                setStaffUser(user);
+                                setAuthReady(true);
+                            }
+                        });
+
+                        // Connection State Monitor
+                        connectedRef = db.ref('.info/connected');
+                        handleConnected = (snap) => {
+                            if (!cancelled) {
+                                setDbConnected(snap.val() === true);
+                            }
+                        };
+                        connectedRef.on('value', handleConnected);
+                    } catch (err) {
+                        console.error("Firebase init error:", err);
+                        if (!cancelled) {
+                            setDbConnected(false);
+                            setAuthReady(true);
                         }
                     }
+                };
 
-                    const db = firebase.database();
-                    setDbRef(db);
+                initFirebase();
 
-                    // Connection State Monitor
-                    const connectedRef = db.ref('.info/connected');
-                    connectedRef.on('value', (snap) => {
-                        setDbConnected(snap.val() === true);
-                    });
-
-                    // Listen to /registry in real-time
-                    const registryRef = db.ref('registry');
-                    registryRef.on('value', (snapshot) => {
-                        const val = snapshot.val();
-                        if (val) {
-                            const list = Object.keys(val).map(key => ({
-                                id: key,
-                                ...val[key]
-                            }));
-                            setRealtimeRegistry(list);
-                        } else {
-                            setRealtimeRegistry([]);
-                        }
-                    }, (err) => {
-                        console.warn("Registry listener error:", err.message);
-                    });
-
-                    return () => {
-                        connectedRef.off();
-                        registryRef.off();
-                    };
-                } catch (err) {
-                    console.error("Firebase init error:", err);
-                    setDbConnected(false);
-                }
+                return () => {
+                    cancelled = true;
+                    if (unsubscribeAuth) unsubscribeAuth();
+                    if (connectedRef && handleConnected) connectedRef.off('value', handleConnected);
+                };
             }, [firebaseConfig]);
+
+            // Query /registry by selected date range in real-time (only when authenticated)
+            useEffect(() => {
+                if (!dbRef || !isStaffAuthenticated || !filterStartDate || !filterEndDate) {
+                    setRealtimeRegistry([]);
+                    return;
+                }
+
+                const [qStart, qEnd] = filterStartDate <= filterEndDate
+                    ? [filterStartDate, filterEndDate]
+                    : [filterEndDate, filterStartDate];
+
+                const registryQuery = dbRef.ref('registry')
+                    .orderByChild('date')
+                    .startAt(qStart)
+                    .endAt(qEnd);
+
+                const handleRegistryValue = (snapshot) => {
+                    const val = snapshot.val();
+                    if (val) {
+                        const list = Object.keys(val).map(key => ({
+                            id: key,
+                            ...val[key]
+                        })).sort((a, b) => safeStr(a.date).localeCompare(safeStr(b.date)));
+                        setRealtimeRegistry(list);
+                    } else {
+                        setRealtimeRegistry([]);
+                    }
+                };
+
+                registryQuery.on('value', handleRegistryValue, (err) => {
+                    console.warn("Registry listener error:", err.message);
+                });
+
+                return () => {
+                    registryQuery.off('value', handleRegistryValue);
+                };
+            }, [dbRef, isStaffAuthenticated, filterStartDate, filterEndDate]);
+
+            // Sync Custom Dropdown Options with Firebase Realtime Database
+            useEffect(() => {
+                if (!dbRef || !isStaffAuthenticated) return;
+
+                const customOptionsRef = dbRef.ref('settings/customOptions');
+                const handleCustomOptionsValue = (snapshot) => {
+                    const val = snapshot.val();
+                    if (!val) return;
+
+                    const cleanWounds = Array.isArray(val.woundTypes)
+                        ? val.woundTypes.filter(v => typeof v === 'string' && v.trim()).map(v => v.trim())
+                        : [];
+                    setCustomWoundTypes(cleanWounds);
+                    try { localStorage.setItem(CUSTOM_WOUND_TYPES_KEY, JSON.stringify(cleanWounds)); } catch (e) {}
+
+                    const cleanLocs = Array.isArray(val.bodyLocations)
+                        ? val.bodyLocations.filter(v => typeof v === 'string' && v.trim()).map(v => v.trim())
+                        : [];
+                    setCustomBodyLocations(cleanLocs);
+                    try { localStorage.setItem(CUSTOM_BODY_LOCATIONS_KEY, JSON.stringify(cleanLocs)); } catch (e) {}
+                };
+
+                customOptionsRef.on('value', handleCustomOptionsValue, (err) => {
+                    console.warn("Custom options listener error:", err.message);
+                });
+
+                return () => {
+                    customOptionsRef.off('value', handleCustomOptionsValue);
+                };
+            }, [dbRef, isStaffAuthenticated]);
+
+            const persistCustomOptions = async (nextWoundTypes, nextBodyLocations) => {
+                try {
+                    localStorage.setItem(CUSTOM_WOUND_TYPES_KEY, JSON.stringify(nextWoundTypes));
+                    localStorage.setItem(CUSTOM_BODY_LOCATIONS_KEY, JSON.stringify(nextBodyLocations));
+                } catch (e) {}
+
+                if (dbRef && isStaffAuthenticated) {
+                    try {
+                        await dbRef.ref('settings/customOptions').set({
+                            woundTypes: nextWoundTypes,
+                            bodyLocations: nextBodyLocations,
+                            updatedAt: Date.now()
+                        });
+                    } catch (err) {
+                        console.warn("Sync custom options to Firebase failed:", err.message);
+                    }
+                }
+            };
+
+            const handleAddCustomOption = async (e) => {
+                if (e) e.preventDefault();
+                const value = newOptionInput.trim();
+                if (!value || !addingOptionType) return;
+
+                if (addingOptionType === 'woundType') {
+                    const existing = allWoundTypes.find(t => t.toLowerCase() === value.toLowerCase());
+                    if (existing) {
+                        setAppointment(prev => ({ ...prev, woundType: existing }));
+                        setNewOptionInput('');
+                        setAddingOptionType(null);
+                        showNotification(`เลือก "${existing}" ที่มีอยู่แล้วเรียบร้อย`, "success");
+                        return;
+                    }
+                    const nextWounds = [...customWoundTypes, value];
+                    setCustomWoundTypes(nextWounds);
+                    setAppointment(prev => ({ ...prev, woundType: value }));
+                    setNewOptionInput('');
+                    setAddingOptionType(null);
+                    await persistCustomOptions(nextWounds, customBodyLocations);
+                    showNotification(`เพิ่มลักษณะแผล "${value}" เรียบร้อย ✓`, "success");
+                } else if (addingOptionType === 'woundLocation') {
+                    const existing = allBodyLocations.find(loc => loc.toLowerCase() === value.toLowerCase());
+                    if (existing) {
+                        setAppointment(prev => ({ ...prev, woundLocation: existing }));
+                        setNewOptionInput('');
+                        setAddingOptionType(null);
+                        showNotification(`เลือก "${existing}" ที่มีอยู่แล้วเรียบร้อย`, "success");
+                        return;
+                    }
+                    const nextLocs = [...customBodyLocations, value];
+                    setCustomBodyLocations(nextLocs);
+                    setAppointment(prev => ({ ...prev, woundLocation: value }));
+                    setNewOptionInput('');
+                    setAddingOptionType(null);
+                    await persistCustomOptions(customWoundTypes, nextLocs);
+                    showNotification(`เพิ่มตำแหน่งแผล "${value}" เรียบร้อย ✓`, "success");
+                }
+            };
+
+            const handleRemoveCustomOption = async (type, valueToRemove) => {
+                if (type === 'woundType') {
+                    const nextWounds = customWoundTypes.filter(v => v !== valueToRemove);
+                    setCustomWoundTypes(nextWounds);
+                    if (appointment.woundType === valueToRemove) {
+                        setAppointment(prev => ({ ...prev, woundType: '' }));
+                    }
+                    await persistCustomOptions(nextWounds, customBodyLocations);
+                    showNotification(`ลบตัวเลือก "${valueToRemove}" แล้ว`, "success");
+                } else if (type === 'woundLocation') {
+                    const nextLocs = customBodyLocations.filter(v => v !== valueToRemove);
+                    setCustomBodyLocations(nextLocs);
+                    if (appointment.woundLocation === valueToRemove) {
+                        setAppointment(prev => ({ ...prev, woundLocation: '' }));
+                    }
+                    await persistCustomOptions(customWoundTypes, nextLocs);
+                    showNotification(`ลบตัวเลือก "${valueToRemove}" แล้ว`, "success");
+                }
+            };
 
             // Save Draft to LocalStorage
             useEffect(() => {
@@ -1240,41 +1523,75 @@
                             patient: selectedPatient,
                             wasManual: isManualEntry 
                         }));
-                        loadPatientHistory(selectedPatient.hn);
+                        if (isStaffAuthenticated && dbRef) {
+                            loadPatientHistory(selectedPatient.hn);
+                        }
                     } else {
                         setPatientHistory([]);
                     }
                 } catch (e) {}
-            }, [selectedPatient, isManualEntry]);
+            }, [selectedPatient, isManualEntry, isStaffAuthenticated, dbRef]);
 
             const showNotification = (msg, type = 'success') => {
                 setToast({ show: true, message: msg, type });
                 setTimeout(() => setToast({ show: false, message: '', type: 'success' }), 3500);
             };
 
-            const handleStaffLogin = (e) => {
+            const handleStaffLogin = async (e) => {
                 if (e) e.preventDefault();
-                if (staffPasswordInput.trim() === STAFF_PASSWORD) {
-                    try {
-                        sessionStorage.setItem(STAFF_AUTH_KEY, 'true');
-                    } catch (err) {}
-                    setIsStaffAuthenticated(true);
-                    setAuthError('');
+                const email = staffEmailInput.trim();
+                const password = staffPasswordInput;
+
+                if (!email || !password) {
+                    setAuthError("กรุณากรอกอีเมลและรหัสผ่านให้ครบถ้วน");
+                    return;
+                }
+                if (!authRef) {
+                    setAuthError("ระบบยืนยันตัวตน Firebase ยังไม่พร้อมใช้งาน");
+                    return;
+                }
+
+                setAuthLoading(true);
+                setAuthError('');
+                try {
+                    await authRef.signInWithEmailAndPassword(email, password);
                     setStaffPasswordInput('');
                     showNotification("เข้าสู่ระบบเจ้าหน้าที่เรียบร้อย ✓", "success");
-                } else {
-                    setAuthError("รหัสผ่านไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง");
+                } catch (err) {
+                    console.error("Firebase login error:", err);
+                    const code = err && err.code ? err.code : '';
+                    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+                        setAuthError("อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง");
+                    } else if (code === 'auth/invalid-email') {
+                        setAuthError("รูปแบบอีเมลไม่ถูกต้อง");
+                    } else if (code === 'auth/too-many-requests') {
+                        setAuthError("พยายามเข้าสู่ระบบผิดหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่");
+                    } else if (code === 'auth/operation-not-allowed') {
+                        setAuthError("ยังไม่ได้เปิดใช้งาน Email/Password Sign-in ใน Firebase Console");
+                    } else if (code === 'auth/network-request-failed') {
+                        setAuthError("ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้ กรุณาตรวจสอบเครือข่าย");
+                    } else {
+                        setAuthError(`เข้าสู่ระบบไม่สำเร็จ: ${err.message || 'กรุณาลองใหม่'}`);
+                    }
+                } finally {
+                    setAuthLoading(false);
                 }
             };
 
-            const handleStaffLogout = () => {
+            const handleStaffLogout = async () => {
                 try {
-                    sessionStorage.removeItem(STAFF_AUTH_KEY);
-                } catch (err) {}
-                setIsStaffAuthenticated(false);
-                setStaffPasswordInput('');
-                setAuthError('');
-                showNotification("ออกจากระบบเจ้าหน้าที่แล้ว", "info");
+                    if (authRef) {
+                        await authRef.signOut();
+                    }
+                    setStaffPasswordInput('');
+                    setAuthError('');
+                    setRealtimeRegistry([]);
+                    setPatientHistory([]);
+                    showNotification("ออกจากระบบเจ้าหน้าที่แล้ว", "info");
+                } catch (err) {
+                    console.error("Logout error:", err);
+                    showNotification("ออกจากระบบไม่สำเร็จ: " + err.message, "error");
+                }
             };
 
             const clearDraft = () => {
@@ -1286,7 +1603,7 @@
 
             // Load Patient Appointment History from Firebase
             const loadPatientHistory = async (hn) => {
-                if (!hn || !dbRef) return;
+                if (!hn || !dbRef || !isStaffAuthenticated) return;
                 try {
                     const snap = await dbRef.ref('appointments')
                         .orderByChild('patientHn')
@@ -1316,6 +1633,10 @@
 
             // Vaccine Calculation Engine
             useEffect(() => {
+                if (skipNextVaccineCalcRef.current) {
+                    skipNextVaccineCalcRef.current = false;
+                    return;
+                }
                 let dates = [];
                 const start = appointment.visitDate;
                 if (!start) return;
@@ -1406,6 +1727,8 @@
                         stitchCount: appointment.stitchCount,
                         dressingFrequency: appointment.dressingFrequency,
                         stitchRemovalDate: appointment.stitchRemovalDate,
+                        dtSchedule,
+                        pcecSchedule,
                         calculatedDates: appointment.calculatedDates || [],
                         note: appointment.note,
                         staffName: appointment.staffName,
@@ -1500,8 +1823,21 @@
                 if (log.patientInfo) {
                     setSelectedPatient(log.patientInfo);
                 }
+                const nextVisitDate = log.visitDate || new Date().toLocaleDateString('en-CA');
+                const nextDtSchedule = log.dtSchedule || 'none';
+                const nextPcecSchedule = log.pcecSchedule || 'none';
+                const willEffectTrigger = (
+                    nextVisitDate !== appointment.visitDate ||
+                    nextDtSchedule !== dtSchedule ||
+                    nextPcecSchedule !== pcecSchedule
+                );
+                if (willEffectTrigger) {
+                    skipNextVaccineCalcRef.current = true;
+                }
+                setDtSchedule(nextDtSchedule);
+                setPcecSchedule(nextPcecSchedule);
                 setAppointment({
-                    visitDate: log.visitDate || new Date().toLocaleDateString('en-CA'),
+                    visitDate: nextVisitDate,
                     weight: log.weight || '',
                     privilege: log.privilege || '',
                     woundType: log.woundType || '',
@@ -1599,6 +1935,17 @@
                 }
             };
 
+            if (!authReady) {
+                return (
+                    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 flex flex-col justify-center items-center p-4 font-['Sarabun']">
+                        <div className="bg-white/95 backdrop-blur-md rounded-3xl px-8 py-6 shadow-2xl flex items-center gap-4">
+                            <div className="w-6 h-6 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin"></div>
+                            <span className="font-black text-slate-700 text-sm">กำลังตรวจสอบสถานะการเข้าสู่ระบบ...</span>
+                        </div>
+                    </div>
+                );
+            }
+
             if (!isStaffAuthenticated) {
                 return (
                     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 flex flex-col justify-center items-center p-4 font-['Sarabun'] relative overflow-hidden">
@@ -1615,26 +1962,44 @@
                                 <h2 className="text-2xl font-black text-slate-800 tracking-tight">ระบบใบนัดโรงพยาบาล</h2>
                                 <p className="text-xs font-bold text-emerald-700 uppercase tracking-widest mt-1">โรงพยาบาลเจาะไอร้อง (Choairong Hospital)</p>
                                 <div className="inline-flex items-center gap-1.5 mt-3 px-3.5 py-1.5 bg-slate-100 rounded-full text-slate-600 text-[11px] font-bold">
-                                    <span>🔒</span> สำหรับเจ้าหน้าที่ทางการแพทย์เท่านั้น
+                                    <span>🔒</span> สำหรับเจ้าหน้าที่ทางการแพทย์เท่านั้น (Firebase Auth)
                                 </div>
                             </div>
 
-                            {/* Login Form */}
+                            {/* Firebase Email/Password Login Form */}
                             <form onSubmit={handleStaffLogin} className="space-y-4">
                                 <div>
-                                    <label className="block text-xs font-black text-slate-700 uppercase tracking-wider mb-2">
-                                        รหัสผ่านเข้าใช้งาน (Staff Password)
+                                    <label className="block text-xs font-black text-slate-700 uppercase tracking-wider mb-1.5">
+                                        อีเมลเจ้าหน้าที่ (Staff Email)
+                                    </label>
+                                    <input
+                                        type="email"
+                                        autoComplete="username"
+                                        value={staffEmailInput}
+                                        onChange={(e) => {
+                                            setStaffEmailInput(e.target.value);
+                                            if (authError) setAuthError('');
+                                        }}
+                                        placeholder="nurse@hospital.go.th"
+                                        autoFocus
+                                        className="w-full px-4 py-3.5 bg-slate-50 border-2 border-slate-200 focus:border-emerald-500 focus:bg-white rounded-2xl text-sm font-bold text-slate-800 outline-none transition-all placeholder:text-slate-400 placeholder:font-normal"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block text-xs font-black text-slate-700 uppercase tracking-wider mb-1.5">
+                                        รหัสผ่าน (Password)
                                     </label>
                                     <div className="relative">
                                         <input
                                             type={showPassword ? "text" : "password"}
+                                            autoComplete="current-password"
                                             value={staffPasswordInput}
                                             onChange={(e) => {
                                                 setStaffPasswordInput(e.target.value);
                                                 if (authError) setAuthError('');
                                             }}
                                             placeholder="กรอกรหัสผ่านเพื่อเข้าใช้งาน..."
-                                            autoFocus
                                             className="w-full pl-4 pr-12 py-3.5 bg-slate-50 border-2 border-slate-200 focus:border-emerald-500 focus:bg-white rounded-2xl text-base font-black tracking-wider text-slate-800 outline-none transition-all placeholder:text-slate-400 placeholder:font-normal"
                                         />
                                         <button
@@ -1655,14 +2020,27 @@
 
                                 <button
                                     type="submit"
-                                    className="w-full py-3.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-black text-sm rounded-2xl shadow-lg shadow-emerald-600/30 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
+                                    disabled={authLoading}
+                                    className="w-full py-3.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-60 text-white font-black text-sm rounded-2xl shadow-lg shadow-emerald-600/30 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
                                 >
-                                    <span>🔓</span> เข้าสู่ระบบเจ้าหน้าที่
+                                    {authLoading ? (
+                                        <>
+                                            <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                                            <span>กำลังเข้าสู่ระบบ...</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <span>🔓</span> เข้าสู่ระบบเจ้าหน้าที่
+                                        </>
+                                    )}
                                 </button>
                             </form>
 
-                            <div className="mt-6 pt-4 border-t border-slate-100 text-center">
-                                <div className="text-[11px] text-slate-400 font-bold">
+                            <div className="mt-5 pt-4 border-t border-slate-100 text-center space-y-1">
+                                <div className="text-[11px] text-slate-500 font-bold">
+                                    ใช้บัญชี Email/Password ที่สร้างไว้ใน Firebase Authentication
+                                </div>
+                                <div className="text-[10px] text-slate-400 font-bold">
                                     Wound Care & Vaccination Appointment System
                                 </div>
                             </div>
@@ -1760,6 +2138,58 @@
                         </div>
                     )}
 
+                    {/* Modal คู่มือการใช้งาน (In-App Quick Guide) */}
+                    {showManualModal && (
+                        <div className="fixed inset-0 z-[180] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 print:hidden">
+                            <div className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+                                <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-emerald-50/70">
+                                    <div>
+                                        <h3 className="font-black text-emerald-950 text-base flex items-center gap-2">
+                                            <span>📖</span> คู่มือการใช้งานระบบใบนัด (Quick Guide)
+                                        </h3>
+                                        <div className="text-xs font-bold text-emerald-700 mt-0.5">
+                                            โรงพยาบาลเจาะไอร้อง • Wound Care & Vaccination Appointment
+                                        </div>
+                                    </div>
+                                    <button onClick={() => setShowManualModal(false)} className="w-8 h-8 rounded-full bg-white hover:bg-slate-200 flex items-center justify-center font-black text-slate-600 transition border border-slate-200">✕</button>
+                                </div>
+
+                                <div className="p-5 overflow-y-auto space-y-4 custom-scrollbar flex-1 text-xs text-slate-700 leading-relaxed">
+                                    <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+                                        <div className="font-black text-slate-900 text-sm">1. ค้นหาหรือกรอกข้อมูลผู้ป่วย</div>
+                                        <p>• พิมพ์ <strong>HN</strong> แล้วกด <strong>SEARCH</strong> (หรือกด Enter) เพื่อดึงข้อมูลจาก Firebase</p>
+                                        <p>• หากยังไม่มีข้อมูลในระบบ กด <strong>กรอกข้อมูลเอง (Manual)</strong> เมื่อกด <strong>Save to DB</strong> ระบบจะบันทึกชื่อผู้ป่วยให้โดยอัตโนมัติ</p>
+                                        <p>• สามารถกดปุ่ม <strong>📜 ประวัติเก่า</strong> เพื่อดึงใบนัดย้อนหลังกลับมาดูหรือพิมพ์ซ้ำได้</p>
+                                    </div>
+
+                                    <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+                                        <div className="font-black text-slate-900 text-sm">2. ระบุแผนทำแผล ตัดไหม และตารางวัคซีน</div>
+                                        <p>• เลือกชนิดแผล ตำแหน่ง ความถี่การล้างแผล และกำหนดวันตัดไหม (กดปุ่มลัด +5 / +7 / +10 วันได้)</p>
+                                        <p>• เลือกสูตรวัคซีน <strong>บาดทะยัก (dT)</strong> และ/หรือ <strong>พิษสุนัขบ้า (SPEEDA IM/ID/Booster)</strong> ระบบจะคำนวณวันนัดทุกเข็มให้อัตโนมัติ</p>
+                                    </div>
+
+                                    <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+                                        <div className="font-black text-slate-900 text-sm">3. บันทึก พิมพ์ขนาด A6 และ QR Code แบบ Offline</div>
+                                        <p>• กด <strong>Save to DB</strong> เพื่อบันทึกลงฐานข้อมูลและสร้างรายการนัดในหน้า <strong>📅 รายชื่อนัด</strong> (ซิงก์ตามช่วงวันที่แบบ Real-time)</p>
+                                        <p>• กด <strong>Print</strong> โดยตั้งค่ากระดาษเป็นขนาด <strong>A6 (105 × 148 mm)</strong> และปิด Header/Footer ของเบราว์เซอร์</p>
+                                        <p>• QR Code ถูกสร้างบนเครื่องโดยตรงแบบ Offline ไม่ส่งข้อมูลผู้ป่วยไปยังเซิร์ฟเวอร์ภายนอก</p>
+                                    </div>
+
+                                    <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200 space-y-1.5">
+                                        <div className="font-black text-blue-950 text-sm">4. การตั้งค่า Firebase Authentication และนำเข้า CSV</div>
+                                        <p>• เปิด <strong>Authentication → Sign-in method → Email/Password</strong> ใน Firebase Console แล้วสร้างบัญชีเจ้าหน้าที่</p>
+                                        <p>• นำ Security Rules ที่กำหนด <code>auth != null</code> จากหน้า <strong>⚙️ Settings</strong> ไปตั้งค่าใน Realtime Database Rules เพื่อคุ้มครองข้อมูลผู้ป่วย (PDPA)</p>
+                                        <p>• นำเข้ารายชื่อผู้ป่วยจำนวนมากได้ผ่านเมนู <strong>CSV Importer</strong> ในหน้า Settings</p>
+                                    </div>
+                                </div>
+
+                                <div className="p-4 bg-slate-50 border-t border-slate-100 text-right">
+                                    <button onClick={() => setShowManualModal(false)} className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 font-black text-xs rounded-xl text-white transition active:scale-95">เข้าใจแล้ว / ปิดคู่มือ</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     <div className="p-2 md:p-6 max-w-7xl mx-auto">
                         {/* Header Bar */}
                         <header className="print:hidden mb-4 flex flex-col md:flex-row justify-between items-center bg-white p-4 rounded-3xl shadow-sm border border-slate-200 gap-4">
@@ -1775,7 +2205,9 @@
                                             {dbConnected ? 'Firebase Live' : 'Offline / Check Config'}
                                         </span>
                                     </div>
-                                    <div className="text-[11px] text-slate-500 font-bold uppercase mt-1 tracking-wider">Hospital Appointment Card (Firebase Edition)</div>
+                                    <div className="text-[11px] text-slate-500 font-bold mt-1 tracking-wider">
+                                        Hospital Appointment Card {staffUser?.email ? `• ${staffUser.email}` : '(Firebase Edition)'}
+                                    </div>
                                 </div>
                             </div>
                             <div className="flex flex-wrap md:flex-nowrap gap-2 w-full md:w-auto">
@@ -1785,9 +2217,9 @@
                                 <button onClick={handleClearDraft} className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-rose-50 text-rose-500 px-4 py-2.5 rounded-2xl font-black hover:bg-rose-100 transition active:scale-95 border border-rose-200 uppercase text-xs">
                                     Clear
                                 </button>
-                                <a href="manual.html" target="_blank" className="flex-1 md:flex-none flex items-center justify-center gap-1.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border-emerald-200 px-3.5 py-2.5 rounded-2xl font-black transition active:scale-95 border uppercase text-xs" title="เปิดคู่มือการใช้งาน One-Page">
+                                <button onClick={() => setShowManualModal(true)} className="flex-1 md:flex-none flex items-center justify-center gap-1.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border-emerald-200 px-3.5 py-2.5 rounded-2xl font-black transition active:scale-95 border uppercase text-xs" title="เปิดคู่มือการใช้งาน">
                                     📖 คู่มือ
-                                </a>
+                                </button>
                                 <button onClick={() => setMode(mode === 'settings' ? 'app' : 'settings')} className={`flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl font-black transition active:scale-95 border uppercase text-xs ${mode === 'settings' ? 'bg-slate-800 text-white border-slate-800 shadow-md' : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border-slate-200'}`}>
                                     ⚙️ Settings
                                 </button>
@@ -2059,13 +2491,16 @@
                                     {/* Security Rules Helper */}
                                     <div className="bg-slate-50 p-4 rounded-3xl border border-slate-200 text-xs space-y-2">
                                         <div className="font-black text-slate-700 flex items-center justify-between">
-                                            <span>🛡️ ตัวอย่าง Firebase Security Rules (database.rules.json):</span>
+                                            <span>🛡️ ตัวอย่าง Firebase Security Rules ที่ปลอดภัย (database.rules.json):</span>
                                         </div>
+                                        <p className="text-[11px] font-bold text-slate-500">
+                                            เปิดใช้งาน Authentication → Email/Password แล้วนำ Rules ด้านล่างไปวางใน Realtime Database → Rules เพื่ออนุญาตเฉพาะเจ้าหน้าที่ที่ล็อกอินแล้วเท่านั้น
+                                        </p>
                                         <pre className="bg-slate-900 text-emerald-400 p-3 rounded-2xl font-mono text-[11px] overflow-x-auto">
 {`{
   "rules": {
-    ".read": true,
-    ".write": true,
+    ".read": "auth != null",
+    ".write": "auth != null",
     "appointments": {
       ".indexOn": ["patientHn", "visitDate"]
     },
@@ -2152,10 +2587,135 @@
                                     {/* Treatment Plan Card */}
                                     <div className="bg-white p-5 rounded-[2.5rem] border border-slate-200 shadow-sm space-y-4 transition-all hover:shadow-md">
                                         <h2 className="text-xs text-emerald-700 uppercase tracking-widest font-black">TREATMENT PLAN</h2>
-                                        <div className="grid grid-cols-2 gap-3">
-                                            <select className="p-3.5 border border-slate-200 rounded-2xl text-xs bg-white font-bold outline-none shadow-sm focus:ring-2 focus:ring-emerald-100" value={appointment.woundType} onChange={e => setAppointment({...appointment, woundType: e.target.value})}><option value="">-- แผล --</option>{WOUND_TYPES.map(t => <option key={t} value={t}>{t}</option>)}</select>
-                                            <select className="p-3.5 border border-slate-200 rounded-2xl text-xs bg-white font-bold outline-none shadow-sm focus:ring-2 focus:ring-emerald-100" value={appointment.woundLocation} onChange={e => setAppointment({...appointment, woundLocation: e.target.value})}><option value="">-- ตำแหน่ง --</option>{BODY_LOCATIONS.map(loc => <option key={loc} value={loc}>{loc}</option>)}</select>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                <select
+                                                    className="min-w-0 flex-1 p-3.5 border border-slate-200 rounded-2xl text-xs bg-white font-bold outline-none shadow-sm focus:ring-2 focus:ring-emerald-100"
+                                                    value={appointment.woundType}
+                                                    onChange={e => {
+                                                        if (e.target.value === '__ADD_NEW__') {
+                                                            setAddingOptionType('woundType');
+                                                            setNewOptionInput('');
+                                                            return;
+                                                        }
+                                                        setAppointment({ ...appointment, woundType: e.target.value });
+                                                    }}
+                                                >
+                                                    <option value="">-- ลักษณะแผล --</option>
+                                                    {appointment.woundType && !allWoundTypes.includes(appointment.woundType) && (
+                                                        <option value={appointment.woundType}>{appointment.woundType}</option>
+                                                    )}
+                                                    {allWoundTypes.map(t => <option key={t} value={t}>{t}</option>)}
+                                                    <option value="__ADD_NEW__">+ เพิ่มลักษณะแผลใหม่...</option>
+                                                </select>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setAddingOptionType(addingOptionType === 'woundType' ? null : 'woundType');
+                                                        setNewOptionInput('');
+                                                    }}
+                                                    title="เพิ่ม/จัดการตัวเลือกลักษณะแผล"
+                                                    className={`shrink-0 w-10 h-11 rounded-2xl border font-black text-base flex items-center justify-center transition active:scale-95 ${addingOptionType === 'woundType' ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'}`}
+                                                >
+                                                    +
+                                                </button>
+                                            </div>
+
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                <select
+                                                    className="min-w-0 flex-1 p-3.5 border border-slate-200 rounded-2xl text-xs bg-white font-bold outline-none shadow-sm focus:ring-2 focus:ring-emerald-100"
+                                                    value={appointment.woundLocation}
+                                                    onChange={e => {
+                                                        if (e.target.value === '__ADD_NEW__') {
+                                                            setAddingOptionType('woundLocation');
+                                                            setNewOptionInput('');
+                                                            return;
+                                                        }
+                                                        setAppointment({ ...appointment, woundLocation: e.target.value });
+                                                    }}
+                                                >
+                                                    <option value="">-- ตำแหน่งแผล --</option>
+                                                    {appointment.woundLocation && !allBodyLocations.includes(appointment.woundLocation) && (
+                                                        <option value={appointment.woundLocation}>{appointment.woundLocation}</option>
+                                                    )}
+                                                    {allBodyLocations.map(loc => <option key={loc} value={loc}>{loc}</option>)}
+                                                    <option value="__ADD_NEW__">+ เพิ่มตำแหน่งแผลใหม่...</option>
+                                                </select>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setAddingOptionType(addingOptionType === 'woundLocation' ? null : 'woundLocation');
+                                                        setNewOptionInput('');
+                                                    }}
+                                                    title="เพิ่ม/จัดการตัวเลือกตำแหน่งแผล"
+                                                    className={`shrink-0 w-10 h-11 rounded-2xl border font-black text-base flex items-center justify-center transition active:scale-95 ${addingOptionType === 'woundLocation' ? 'bg-blue-600 text-white border-blue-600 shadow-sm' : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'}`}
+                                                >
+                                                    +
+                                                </button>
+                                            </div>
                                         </div>
+
+                                        {addingOptionType && (
+                                            <div className={`p-3.5 rounded-2xl border space-y-2.5 animate-in fade-in duration-200 ${addingOptionType === 'woundType' ? 'bg-emerald-50/70 border-emerald-200' : 'bg-blue-50/70 border-blue-200'}`}>
+                                                <div className="flex items-center justify-between">
+                                                    <span className={`text-[11px] font-black ${addingOptionType === 'woundType' ? 'text-emerald-900' : 'text-blue-900'}`}>
+                                                        {addingOptionType === 'woundType' ? '➕ เพิ่มตัวเลือกลักษณะแผลใหม่' : '➕ เพิ่มตัวเลือกตำแหน่งแผลใหม่'}
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { setAddingOptionType(null); setNewOptionInput(''); }}
+                                                        className="text-xs font-black text-slate-400 hover:text-slate-600 px-1"
+                                                    >
+                                                        ✕
+                                                    </button>
+                                                </div>
+
+                                                <form onSubmit={handleAddCustomOption} className="flex gap-2">
+                                                    <input
+                                                        type="text"
+                                                        autoFocus
+                                                        value={newOptionInput}
+                                                        onChange={e => setNewOptionInput(e.target.value)}
+                                                        onKeyDown={e => {
+                                                            if (e.key === 'Escape') {
+                                                                setAddingOptionType(null);
+                                                                setNewOptionInput('');
+                                                            }
+                                                        }}
+                                                        placeholder={addingOptionType === 'woundType' ? 'เช่น แผลกดทับ (Bedsore)' : 'เช่น Ankle (ข้อเท้า)'}
+                                                        className="flex-1 min-w-0 px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-200"
+                                                    />
+                                                    <button
+                                                        type="submit"
+                                                        disabled={!newOptionInput.trim()}
+                                                        className={`px-4 py-2.5 rounded-xl text-xs font-black text-white transition active:scale-95 disabled:opacity-40 ${addingOptionType === 'woundType' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-600 hover:bg-blue-700'}`}
+                                                    >
+                                                        เพิ่ม
+                                                    </button>
+                                                </form>
+
+                                                {(addingOptionType === 'woundType' ? customWoundTypes : customBodyLocations).length > 0 && (
+                                                    <div className="pt-1 space-y-1">
+                                                        <div className="text-[10px] font-bold text-slate-500">ตัวเลือกที่เพิ่มเอง (กด × เพื่อลบ):</div>
+                                                        <div className="flex flex-wrap gap-1.5">
+                                                            {(addingOptionType === 'woundType' ? customWoundTypes : customBodyLocations).map(item => (
+                                                                <span key={item} className="inline-flex items-center gap-1 bg-white border border-slate-200 text-slate-700 text-[11px] font-bold px-2.5 py-1 rounded-xl shadow-2xs">
+                                                                    <span>{item}</span>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleRemoveCustomOption(addingOptionType, item)}
+                                                                        className="text-rose-400 hover:text-rose-600 font-black ml-0.5 leading-none"
+                                                                        title={`ลบ "${item}"`}
+                                                                    >
+                                                                        ×
+                                                                    </button>
+                                                                </span>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
                                         <div className="grid grid-cols-2 gap-3">
                                             <input type="number" min="0" max="200" placeholder="จำนวนเข็ม" className="p-3.5 border border-slate-200 rounded-2xl text-xs font-black outline-none bg-white shadow-sm focus:ring-2 focus:ring-emerald-100" value={appointment.stitchCount} onChange={e => setAppointment({...appointment, stitchCount: e.target.value})} />
                                             <div className="grid grid-cols-3 gap-1">
