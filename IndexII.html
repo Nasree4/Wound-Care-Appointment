@@ -245,39 +245,44 @@
 
         const safeStr = (val) => (val === null || val === undefined) ? '' : String(val);
 
-        const formatInjectionDesc = (desc) => {
+        const formatInjectionDesc = (desc, label = '') => {
             const raw = safeStr(desc).trim();
             if (!raw) return '';
-            if (raw === 'ฉีด 2 จุด จุดละ 0.1 ml') return raw;
-            if (raw.includes('ID')) {
-                if (raw.includes('2 ข้าง') || raw.includes('2 จุด') || raw.includes('2จุด')) return 'ฉีด 2 จุด จุดละ 0.1 ml';
-                if (raw.includes('1 จุด') || raw.includes('1จุด')) return 'ID 0.1 ml. 1 จุด';
-                return 'ID 0.1 ml.';
+            const lbl = safeStr(label);
+            const labelHasRoute = /\b(ID|IM)\b/.test(lbl);
+
+            if (raw === 'ฉีด 2 จุด จุดละ 0.1 ml' || (raw.includes('ID') && (raw.includes('2 ข้าง') || raw.includes('2 จุด') || raw.includes('2จุด')))) {
+                return labelHasRoute ? 'ฉีด 2 จุด จุดละ 0.1 ml' : 'ID ฉีด 2 จุด จุดละ 0.1 ml';
             }
-            if (raw.includes('IM')) {
-                if (raw.includes('แขน 1 ข้าง') || raw.includes('1 จุด') || raw.includes('1จุด')) return 'IM 0.5 ml. 1 จุด';
-                return 'IM 0.5 ml.';
+            if (raw === 'ฉีด 1 จุด จุดละ 0.1 ml' || (raw.includes('ID') && (raw.includes('1 จุด') || raw.includes('1จุด')))) {
+                return labelHasRoute ? 'ฉีด 1 จุด จุดละ 0.1 ml' : 'ID ฉีด 1 จุด จุดละ 0.1 ml';
             }
+            if (raw === 'ฉีด 1 จุด' || (raw.includes('IM') && (raw.includes('แขน 1 ข้าง') || raw.includes('1 จุด') || raw.includes('1จุด')))) {
+                return labelHasRoute ? 'ฉีด 1 จุด' : 'IM 0.5 ml ฉีด 1 จุด';
+            }
+            if (raw.includes('ID')) return labelHasRoute ? '0.1 ml' : 'ID 0.1 ml';
+            if (raw.includes('IM')) return labelHasRoute ? '0.5 ml' : 'IM 0.5 ml';
             return raw;
         };
 
         const encodeInjectionCode = (desc) => {
-            const formatted = formatInjectionDesc(desc);
-            if (formatted === 'ฉีด 2 จุด จุดละ 0.1 ml') return 'ID2';
-            if (formatted === 'ID 0.1 ml. 1 จุด') return 'ID1';
-            if (formatted === 'ID 0.1 ml.') return 'ID';
-            if (formatted === 'IM 0.5 ml. 1 จุด') return 'IM1';
-            if (formatted === 'IM 0.5 ml.') return 'IM';
+            const raw = safeStr(desc).trim();
+            if (!raw) return '';
+            if (raw === 'ฉีด 2 จุด จุดละ 0.1 ml' || (raw.includes('ID') && (raw.includes('2 ข้าง') || raw.includes('2 จุด') || raw.includes('2จุด')))) return 'ID2';
+            if (raw === 'ฉีด 1 จุด จุดละ 0.1 ml' || (raw.includes('ID') && (raw.includes('1 จุด') || raw.includes('1จุด')))) return 'ID1';
+            if (raw === 'ฉีด 1 จุด' || (raw.includes('IM') && (raw.includes('แขน 1 ข้าง') || raw.includes('1 จุด') || raw.includes('1จุด')))) return 'IM1';
+            if (raw.includes('ID')) return 'ID';
+            if (raw.includes('IM')) return 'IM';
             return '';
         };
 
         const decodeInjectionCode = (code) => {
             const map = {
                 ID2: 'ฉีด 2 จุด จุดละ 0.1 ml',
-                ID1: 'ID 0.1 ml. 1 จุด',
-                ID: 'ID 0.1 ml.',
-                IM1: 'IM 0.5 ml. 1 จุด',
-                IM: 'IM 0.5 ml.'
+                ID1: 'ฉีด 1 จุด จุดละ 0.1 ml',
+                ID: 'ID 0.1 ml',
+                IM1: 'ฉีด 1 จุด',
+                IM: 'IM 0.5 ml'
             };
             return map[code] || '';
         };
@@ -651,9 +656,9 @@
                                                                 <span className="text-[12px] font-black text-black tracking-tight">
                                                                     {safeStr(item.label)}
                                                                 </span>
-                                                                {formatInjectionDesc(item.desc) && (
+                                                                {formatInjectionDesc(item.desc, item.label) && (
                                                                     <span className="text-[9px] font-bold text-gray-600 shrink-0">
-                                                                        ({formatInjectionDesc(item.desc)})
+                                                                        ({formatInjectionDesc(item.desc, item.label)})
                                                                     </span>
                                                                 )}
                                                             </div>
@@ -704,7 +709,7 @@
                             <div className="mt-3 flex flex-col gap-1 relative z-10 pt-1 border-t border-black">
                                 <div className="text-center py-0.5">
                                     <div className="text-[10.5px] font-black text-black flex items-center justify-center gap-1 uppercase tracking-tight">
-                                        "ทำแผลนอกเวลาราชการ มีค่าบริการนอกเวลา 50 บาท"
+                                        "มารับบริการนอกเวลาราชการมีค่าบริการนอกเวลา 50 บาท"
                                     </div>
                                 </div>
                                 <div className="flex justify-between items-end text-[8px] pt-1 border-t border-dotted border-black leading-tight text-black">
@@ -875,7 +880,7 @@
                     if (appt.visitDate) queryParams.set('d', appt.visitDate);
                     const vList = (appt.calculatedDates || []).map(d => {
                         const code = encodeInjectionCode(d.desc);
-                        return `${d.label.replace(/\s+/g, '')}:${d.date}${code ? ':' + code : ''}`;
+                        return `${d.label.trim()}:${d.date}${code ? ':' + code : ''}`;
                     }).join(',');
                     if (vList) queryParams.set('v', vList);
 
@@ -1078,9 +1083,9 @@
                                                             <span className={`${isDenseMode ? 'text-[10px]' : 'text-[11.5px]'} font-black text-black tracking-tight leading-none`}>
                                                                 {safeStr(item.label)}
                                                             </span>
-                                                            {formatInjectionDesc(item.desc) && (
+                                                            {formatInjectionDesc(item.desc, item.label) && (
                                                                 <span className={`${isDenseMode ? 'text-[7.5px]' : 'text-[8.5px]'} font-bold text-gray-700 shrink-0 leading-none`}>
-                                                                    ({formatInjectionDesc(item.desc)})
+                                                                    ({formatInjectionDesc(item.desc, item.label)})
                                                                 </span>
                                                             )}
                                                         </div>
@@ -1135,7 +1140,7 @@
                         {/* Footer Section */}
                         <div className="mt-auto flex flex-col gap-0.5 relative z-10 pt-0.5">
                             <div className="text-center py-0">
-                                <div className={`${isDenseMode ? 'text-[8px]' : 'text-[9.5px]'} font-black text-black flex items-center justify-center gap-1 uppercase tracking-[0.01em] leading-none`}>"ทำแผลนอกเวลาราชการ มีค่าบริการนอกเวลา 50 บาท"</div>
+                                <div className={`${isDenseMode ? 'text-[8px]' : 'text-[9.5px]'} font-black text-black flex items-center justify-center gap-1 uppercase tracking-[0.01em] leading-none`}>"มารับบริการนอกเวลาราชการมีค่าบริการนอกเวลา 50 บาท"</div>
                             </div>
                             <div className="flex justify-between items-end text-[7px] pt-0.5 border-t border-black opacity-100 leading-none">
                                 <div className="italic font-bold leading-tight space-y-0.5 text-black">
@@ -1643,17 +1648,17 @@
                 if (!start) return;
                 
                 if (pcecSchedule === 'PCEC_IM_Essen') {
-                    [0, 3, 7, 14, 28].forEach((d, i) => dates.push({ label: `SPEEDA #${i + 1} (D${d})`, date: addDays(start, d), desc: 'IM 0.5 ml. 1 จุด', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
+                    [0, 3, 7, 14, 28].forEach((d, i) => dates.push({ label: `SPEEDA IM 0.5 ml #${i + 1} (D${d})`, date: addDays(start, d), desc: 'ฉีด 1 จุด', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
                 } else if (pcecSchedule === 'PCEC_ID_TRC') {
-                    [0, 3, 7, 28].forEach((d, i) => dates.push({ label: `SPEEDA #${i + 1} (D${d})`, date: addDays(start, d), desc: 'ฉีด 2 จุด จุดละ 0.1 ml', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
+                    [0, 3, 7, 28].forEach((d, i) => dates.push({ label: `SPEEDA ID 0.1 ml #${i + 1} (D${d})`, date: addDays(start, d), desc: 'ฉีด 2 จุด จุดละ 0.1 ml', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
                 } else if (pcecSchedule === 'PCEC_booster_lt_6m_IM') {
-                    dates.push({ label: 'SPEEDA Booster (D0)', date: start, desc: 'IM 0.5 ml. 1 จุด', status: 'ฉีดแล้ว', category: 'PCEC' });
+                    dates.push({ label: 'SPEEDA IM 0.5 ml Booster (D0)', date: start, desc: 'ฉีด 1 จุด', status: 'ฉีดแล้ว', category: 'PCEC' });
                 } else if (pcecSchedule === 'PCEC_booster_lt_6m_ID') {
-                    dates.push({ label: 'SPEEDA Booster (D0)', date: start, desc: 'ID 0.1 ml. 1 จุด', status: 'ฉีดแล้ว', category: 'PCEC' });
+                    dates.push({ label: 'SPEEDA ID 0.1 ml Booster (D0)', date: start, desc: 'ฉีด 1 จุด จุดละ 0.1 ml', status: 'ฉีดแล้ว', category: 'PCEC' });
                 } else if (pcecSchedule === 'PCEC_booster_gt_6m_IM') {
-                    [0, 3].forEach((d, i) => dates.push({ label: `SPEEDA Booster #${i + 1} (D${d})`, date: addDays(start, d), desc: 'IM 0.5 ml. 1 จุด', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
+                    [0, 3].forEach((d, i) => dates.push({ label: `SPEEDA IM 0.5 ml Booster #${i + 1} (D${d})`, date: addDays(start, d), desc: 'ฉีด 1 จุด', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
                 } else if (pcecSchedule === 'PCEC_booster_gt_6m_ID') {
-                    [0, 3].forEach((d, i) => dates.push({ label: `SPEEDA Booster #${i + 1} (D${d})`, date: addDays(start, d), desc: 'ID 0.1 ml. 1 จุด', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
+                    [0, 3].forEach((d, i) => dates.push({ label: `SPEEDA ID 0.1 ml Booster #${i + 1} (D${d})`, date: addDays(start, d), desc: 'ฉีด 1 จุด จุดละ 0.1 ml', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
                 }
 
                 if (dtSchedule === 'dT_new') {
