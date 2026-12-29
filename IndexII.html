@@ -287,6 +287,24 @@
             return map[code] || '';
         };
 
+        const getVaccineCategoryHeader = (cat, items = []) => {
+            const first = (items || []).find(d => d.category === cat) || {};
+            const code = encodeInjectionCode(first.desc);
+            const lbl = safeStr(first.label);
+
+            if (cat === 'dT') {
+                return 'วัคซีนบาดทะยัก (dT) · IM 0.5 ml เข้ากล้ามเนื้อ';
+            }
+            if (cat === 'PCEC') {
+                if (code === 'ID2') return 'วัคซีนพิษสุนัขบ้า (SPEEDA) · ID ฉีด 2 จุด จุดละ 0.1 ml';
+                if (code === 'ID1') return 'วัคซีนพิษสุนัขบ้า (SPEEDA) · ID ฉีด 1 จุด จุดละ 0.1 ml';
+                if (code === 'IM1' || code === 'IM' || /\bIM\b/.test(lbl)) return 'วัคซีนพิษสุนัขบ้า (SPEEDA) · IM 0.5 ml ฉีด 1 จุด';
+                if (code === 'ID' || /\bID\b/.test(lbl)) return 'วัคซีนพิษสุนัขบ้า (SPEEDA) · ID 0.1 ml';
+                return 'วัคซีนพิษสุนัขบ้า (SPEEDA)';
+            }
+            return `ตารางนัดฉีดวัคซีน ${cat}`;
+        };
+
         const defaultAppointment = {
             visitDate: new Date().toLocaleDateString('en-CA'),
             weight: '', privilege: '', woundType: '', woundLocation: '',
@@ -420,11 +438,7 @@
 
             const vaccines = data.calculatedDates ? [...new Set(data.calculatedDates.map(d => d.category))] : [];
 
-            const getCategoryTitle = (cat) => {
-                if (cat === 'dT') return 'วัคซีนบาดทะยัก (dT)';
-                if (cat === 'PCEC') return 'วัคซีนพิษสุนัขบ้า (Rabies Vaccine)';
-                return `ตารางนัดฉีดวัคซีน ${cat}`;
-            };
+            const getCategoryTitle = (cat) => getVaccineCategoryHeader(cat, data.calculatedDates);
 
             // Ultra-Fast & Lightweight Client-Side Image Capture (Zero RAM lag)
             const handleSaveImage = async () => {
@@ -634,9 +648,9 @@
                             {/* Vaccine Tables (ตารางนัดฉีดวัคซีนเหมือนใบนัดจริง) */}
                             {vaccines.map((cat) => (
                                 <div key={cat} className="mb-2.5 relative z-10">
-                                    <div className="bg-gray-100 border border-black px-2 py-0.5 flex items-center justify-between">
-                                        <span className="text-[10.5px] font-black uppercase tracking-wider text-black">{getCategoryTitle(cat)}</span>
-                                        <span className="text-[8.5px] font-bold text-gray-600">เวลา 08:30 - 16:00 น.</span>
+                                    <div className="bg-gray-100 border border-black px-2 py-0.5 flex flex-wrap items-center justify-between gap-x-2">
+                                        <span className="text-[10.5px] font-black tracking-tight text-black">{getCategoryTitle(cat)}</span>
+                                        <span className="text-[8.5px] font-bold text-gray-600 shrink-0">เวลา 08:30 - 16:00 น.</span>
                                     </div>
                                     <table className="w-full border-collapse border-x border-b border-black">
                                         <thead>
@@ -943,11 +957,7 @@
             const hasMultipleVaccines = vaccines.length > 1;
             const isDenseMode = (totalDoses >= 5 || hasMultipleVaccines || (totalDoses >= 4 && appt.stitchRemovalDate));
 
-            const getCategoryTitle = (cat) => {
-                if (cat === 'dT') return 'วัคซีนบาดทะยัก (dT)';
-                if (cat === 'PCEC') return 'วัคซีนพิษสุนัขบ้า (Rabies Vaccine)';
-                return `ตารางนัดฉีดวัคซีน ${cat}`;
-            };
+            const getCategoryTitle = (cat) => getVaccineCategoryHeader(cat, appt.calculatedDates);
 
             return (
                 <div className={`print-area bg-white text-black border border-slate-300 shadow-2xl print:shadow-none print:border-none print:m-0 overflow-hidden flex flex-col justify-between relative font-sans leading-tight mx-auto ${isDenseMode ? 'p-[2mm_3.5mm_2.5mm_3.5mm]' : 'p-[3.5mm_4mm]'}`}>
@@ -1064,8 +1074,8 @@
                             {/* Vaccine Tables */}
                             {vaccines.map((cat) => (
                                 <div key={cat} className={`${isDenseMode ? 'mb-0.5' : 'mb-1'} relative z-10`}>
-                                    <div className={`bg-gray-100 border border-black px-1.5 flex items-center gap-1 print:bg-transparent ${isDenseMode ? 'py-0' : 'py-[1px]'}`}>
-                                        <span className={`${isDenseMode ? 'text-[8.5px]' : 'text-[9.5px]'} font-black uppercase tracking-wider leading-none text-black`}>{getCategoryTitle(cat)}</span>
+                                    <div className={`bg-gray-100 border border-black px-1.5 flex items-center gap-1 print:bg-transparent ${isDenseMode ? 'py-[0.5px]' : 'py-[1.5px]'}`}>
+                                        <span className={`${isDenseMode ? 'text-[8px]' : 'text-[9px]'} font-black tracking-tight leading-tight text-black`}>{getCategoryTitle(cat)}</span>
                                     </div>
                                     <table className="w-full border-collapse border-x border-b border-black">
                                         <thead>
