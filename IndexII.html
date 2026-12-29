@@ -248,8 +248,9 @@
         const formatInjectionDesc = (desc) => {
             const raw = safeStr(desc).trim();
             if (!raw) return '';
+            if (raw === 'ฉีด 2 จุด จุดละ 0.1 ml') return raw;
             if (raw.includes('ID')) {
-                if (raw.includes('2 ข้าง') || raw.includes('2 จุด') || raw.includes('2จุด')) return 'ID 0.1 ml. 2 จุด';
+                if (raw.includes('2 ข้าง') || raw.includes('2 จุด') || raw.includes('2จุด')) return 'ฉีด 2 จุด จุดละ 0.1 ml';
                 if (raw.includes('1 จุด') || raw.includes('1จุด')) return 'ID 0.1 ml. 1 จุด';
                 return 'ID 0.1 ml.';
             }
@@ -262,7 +263,7 @@
 
         const encodeInjectionCode = (desc) => {
             const formatted = formatInjectionDesc(desc);
-            if (formatted === 'ID 0.1 ml. 2 จุด') return 'ID2';
+            if (formatted === 'ฉีด 2 จุด จุดละ 0.1 ml') return 'ID2';
             if (formatted === 'ID 0.1 ml. 1 จุด') return 'ID1';
             if (formatted === 'ID 0.1 ml.') return 'ID';
             if (formatted === 'IM 0.5 ml. 1 จุด') return 'IM1';
@@ -272,7 +273,7 @@
 
         const decodeInjectionCode = (code) => {
             const map = {
-                ID2: 'ID 0.1 ml. 2 จุด',
+                ID2: 'ฉีด 2 จุด จุดละ 0.1 ml',
                 ID1: 'ID 0.1 ml. 1 จุด',
                 ID: 'ID 0.1 ml.',
                 IM1: 'IM 0.5 ml. 1 จุด',
@@ -1644,7 +1645,7 @@
                 if (pcecSchedule === 'PCEC_IM_Essen') {
                     [0, 3, 7, 14, 28].forEach((d, i) => dates.push({ label: `SPEEDA #${i + 1} (D${d})`, date: addDays(start, d), desc: 'IM 0.5 ml. 1 จุด', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
                 } else if (pcecSchedule === 'PCEC_ID_TRC') {
-                    [0, 3, 7, 28].forEach((d, i) => dates.push({ label: `SPEEDA #${i + 1} (D${d})`, date: addDays(start, d), desc: 'ID 0.1 ml. 2 จุด', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
+                    [0, 3, 7, 28].forEach((d, i) => dates.push({ label: `SPEEDA #${i + 1} (D${d})`, date: addDays(start, d), desc: 'ฉีด 2 จุด จุดละ 0.1 ml', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
                 } else if (pcecSchedule === 'PCEC_booster_lt_6m_IM') {
                     dates.push({ label: 'SPEEDA Booster (D0)', date: start, desc: 'IM 0.5 ml. 1 จุด', status: 'ฉีดแล้ว', category: 'PCEC' });
                 } else if (pcecSchedule === 'PCEC_booster_lt_6m_ID') {
@@ -2719,7 +2720,7 @@
                                             <option value="none">-- พิษสุนัขบ้า (Rabies Vaccine) --</option>
                                             <optgroup label="Initial Course">
                                                 <option value="PCEC_IM_Essen">IM Essen (0, 3, 7, 14, 28) — IM 0.5 ml. 1 จุด</option>
-                                                <option value="PCEC_ID_TRC">ID Modified TRC (0, 3, 7, 28) — ID 0.1 ml. 2 จุด</option>
+                                                <option value="PCEC_ID_TRC">ID Modified TRC (0, 3, 7, 28) — ฉีด 2 จุด จุดละ 0.1 ml</option>
                                             </optgroup>
                                             <optgroup label="Booster (น้อยกว่า 6 เดือน)">
                                                 <option value="PCEC_booster_lt_6m_IM">IM 0.5 ml. 1 จุด - Day 0</option>
