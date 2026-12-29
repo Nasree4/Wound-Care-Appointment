@@ -245,6 +245,42 @@
 
         const safeStr = (val) => (val === null || val === undefined) ? '' : String(val);
 
+        const formatInjectionDesc = (desc) => {
+            const raw = safeStr(desc).trim();
+            if (!raw) return '';
+            if (raw.includes('ID')) {
+                if (raw.includes('2 ข้าง') || raw.includes('2 จุด') || raw.includes('2จุด')) return 'ID 0.1 ml. 2 จุด';
+                if (raw.includes('1 จุด') || raw.includes('1จุด')) return 'ID 0.1 ml. 1 จุด';
+                return 'ID 0.1 ml.';
+            }
+            if (raw.includes('IM')) {
+                if (raw.includes('แขน 1 ข้าง') || raw.includes('1 จุด') || raw.includes('1จุด')) return 'IM 0.5 ml. 1 จุด';
+                return 'IM 0.5 ml.';
+            }
+            return raw;
+        };
+
+        const encodeInjectionCode = (desc) => {
+            const formatted = formatInjectionDesc(desc);
+            if (formatted === 'ID 0.1 ml. 2 จุด') return 'ID2';
+            if (formatted === 'ID 0.1 ml. 1 จุด') return 'ID1';
+            if (formatted === 'ID 0.1 ml.') return 'ID';
+            if (formatted === 'IM 0.5 ml. 1 จุด') return 'IM1';
+            if (formatted === 'IM 0.5 ml.') return 'IM';
+            return '';
+        };
+
+        const decodeInjectionCode = (code) => {
+            const map = {
+                ID2: 'ID 0.1 ml. 2 จุด',
+                ID1: 'ID 0.1 ml. 1 จุด',
+                ID: 'ID 0.1 ml.',
+                IM1: 'IM 0.5 ml. 1 จุด',
+                IM: 'IM 0.5 ml.'
+            };
+            return map[code] || '';
+        };
+
         const defaultAppointment = {
             visitDate: new Date().toLocaleDateString('en-CA'),
             weight: '', privilege: '', woundType: '', woundLocation: '',
@@ -610,13 +646,13 @@
                                                 return (
                                                     <tr key={idx} className="border-b border-black last:border-b-0 leading-tight">
                                                         <td className="border-r border-black px-2 py-1.5">
-                                                            <div className="flex items-center justify-between gap-1">
+                                                            <div className="flex flex-wrap items-baseline justify-between gap-x-1">
                                                                 <span className="text-[12px] font-black text-black tracking-tight">
                                                                     {safeStr(item.label)}
                                                                 </span>
-                                                                {item.desc && (
+                                                                {formatInjectionDesc(item.desc) && (
                                                                     <span className="text-[9px] font-bold text-gray-600 shrink-0">
-                                                                        {safeStr(item.desc).includes('IM') ? '(IM 0.5ml)' : (safeStr(item.desc).includes('ID') ? '(ID 0.1ml)' : '')}
+                                                                        ({formatInjectionDesc(item.desc)})
                                                                     </span>
                                                                 )}
                                                             </div>
@@ -836,7 +872,10 @@
                     if (appt.privilege) queryParams.set('pr', appt.privilege.split(' ')[0]);
                     if (appt.weight) queryParams.set('wt', appt.weight);
                     if (appt.visitDate) queryParams.set('d', appt.visitDate);
-                    const vList = (appt.calculatedDates || []).map(d => `${d.label.replace(/\s+/g, '')}:${d.date}`).join(',');
+                    const vList = (appt.calculatedDates || []).map(d => {
+                        const code = encodeInjectionCode(d.desc);
+                        return `${d.label.replace(/\s+/g, '')}:${d.date}${code ? ':' + code : ''}`;
+                    }).join(',');
                     if (vList) queryParams.set('v', vList);
 
                     const separator = effectivePortalUrl.includes('?') ? '&' : '?';
@@ -1034,13 +1073,13 @@
                                             {appt.calculatedDates.filter(d => d.category === cat).map((item, idx) => (
                                                 <tr key={idx} className="border-b border-black last:border-b-0 leading-tight">
                                                     <td className={`border-r border-black ${isDenseMode ? 'px-1.5 py-[1.5px]' : 'px-2 py-[3px]'}`}>
-                                                        <div className="flex items-center justify-between gap-1">
+                                                        <div className="flex flex-wrap items-baseline justify-between gap-x-1">
                                                             <span className={`${isDenseMode ? 'text-[10px]' : 'text-[11.5px]'} font-black text-black tracking-tight leading-none`}>
                                                                 {safeStr(item.label)}
                                                             </span>
-                                                            {item.desc && (
+                                                            {formatInjectionDesc(item.desc) && (
                                                                 <span className={`${isDenseMode ? 'text-[7.5px]' : 'text-[8.5px]'} font-bold text-gray-700 shrink-0 leading-none`}>
-                                                                    {safeStr(item.desc).includes('IM') ? '(IM 0.5ml)' : (safeStr(item.desc).includes('ID') ? '(ID 0.1ml)' : '')}
+                                                                    ({formatInjectionDesc(item.desc)})
                                                                 </span>
                                                             )}
                                                         </div>
@@ -1134,6 +1173,7 @@
                                     calculatedDates.push({
                                         label: parts[0],
                                         date: parts[1],
+                                        desc: parts[2] ? decodeInjectionCode(parts[2]) : '',
                                         category: parts[0].includes('dT') ? 'dT' : 'PCEC'
                                     });
                                 }
@@ -1602,17 +1642,17 @@
                 if (!start) return;
                 
                 if (pcecSchedule === 'PCEC_IM_Essen') {
-                    [0, 3, 7, 14, 28].forEach((d, i) => dates.push({ label: `SPEEDA #${i + 1} (D${d})`, date: addDays(start, d), desc: 'IM (0.5 ml) แขน 1 ข้าง', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
+                    [0, 3, 7, 14, 28].forEach((d, i) => dates.push({ label: `SPEEDA #${i + 1} (D${d})`, date: addDays(start, d), desc: 'IM 0.5 ml. 1 จุด', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
                 } else if (pcecSchedule === 'PCEC_ID_TRC') {
-                    [0, 3, 7, 28].forEach((d, i) => dates.push({ label: `SPEEDA #${i + 1} (D${d})`, date: addDays(start, d), desc: 'ID (0.1 ml) 2 ข้างพร้อมกัน', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
+                    [0, 3, 7, 28].forEach((d, i) => dates.push({ label: `SPEEDA #${i + 1} (D${d})`, date: addDays(start, d), desc: 'ID 0.1 ml. 2 จุด', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
                 } else if (pcecSchedule === 'PCEC_booster_lt_6m_IM') {
-                    dates.push({ label: 'SPEEDA Booster (D0)', date: start, desc: 'IM (0.5 ml) แขน 1 ข้าง', status: 'ฉีดแล้ว', category: 'PCEC' });
+                    dates.push({ label: 'SPEEDA Booster (D0)', date: start, desc: 'IM 0.5 ml. 1 จุด', status: 'ฉีดแล้ว', category: 'PCEC' });
                 } else if (pcecSchedule === 'PCEC_booster_lt_6m_ID') {
-                    dates.push({ label: 'SPEEDA Booster (D0)', date: start, desc: 'ID (0.1 ml) 1 จุด', status: 'ฉีดแล้ว', category: 'PCEC' });
+                    dates.push({ label: 'SPEEDA Booster (D0)', date: start, desc: 'ID 0.1 ml. 1 จุด', status: 'ฉีดแล้ว', category: 'PCEC' });
                 } else if (pcecSchedule === 'PCEC_booster_gt_6m_IM') {
-                    [0, 3].forEach((d, i) => dates.push({ label: `SPEEDA Booster #${i + 1} (D${d})`, date: addDays(start, d), desc: 'IM (0.5 ml) แขน 1 ข้าง', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
+                    [0, 3].forEach((d, i) => dates.push({ label: `SPEEDA Booster #${i + 1} (D${d})`, date: addDays(start, d), desc: 'IM 0.5 ml. 1 จุด', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
                 } else if (pcecSchedule === 'PCEC_booster_gt_6m_ID') {
-                    [0, 3].forEach((d, i) => dates.push({ label: `SPEEDA Booster #${i + 1} (D${d})`, date: addDays(start, d), desc: 'ID (0.1 ml) 1 จุด', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
+                    [0, 3].forEach((d, i) => dates.push({ label: `SPEEDA Booster #${i + 1} (D${d})`, date: addDays(start, d), desc: 'ID 0.1 ml. 1 จุด', status: d === 0 ? 'ฉีดแล้ว' : 'นัดหมาย', category: 'PCEC' }));
                 }
 
                 if (dtSchedule === 'dT_new') {
@@ -1621,12 +1661,12 @@
                     const dose3Date = addMonths(dose2Date, 6);
                     
                     dates.push(
-                        { label: 'dT เข็ม 1', date: dose1Date, desc: 'IM (0.5 ml)', status: 'ฉีดแล้ว', category: 'dT' },
-                        { label: 'dT เข็ม 2 (+1ด)', date: dose2Date, desc: 'IM (0.5 ml)', status: 'นัดหมาย', category: 'dT' },
-                        { label: 'dT เข็ม 3 (+6ด)', date: dose3Date, desc: 'IM (0.5 ml)', status: 'นัดหมาย', category: 'dT' }
+                        { label: 'dT เข็ม 1', date: dose1Date, desc: 'IM 0.5 ml.', status: 'ฉีดแล้ว', category: 'dT' },
+                        { label: 'dT เข็ม 2 (+1ด)', date: dose2Date, desc: 'IM 0.5 ml.', status: 'นัดหมาย', category: 'dT' },
+                        { label: 'dT เข็ม 3 (+6ด)', date: dose3Date, desc: 'IM 0.5 ml.', status: 'นัดหมาย', category: 'dT' }
                     );
                 } else if (dtSchedule === 'dT_booster') {
-                    dates.push({ label: 'dT (กระตุ้น)', date: start, desc: 'IM (0.5 ml) เข้ากล้ามเนื้อ', status: 'ฉีดแล้ว', category: 'dT' });
+                    dates.push({ label: 'dT (กระตุ้น)', date: start, desc: 'IM 0.5 ml.', status: 'ฉีดแล้ว', category: 'dT' });
                 }
                 setAppointment(prev => ({ ...prev, calculatedDates: dates }));
             }, [appointment.visitDate, pcecSchedule, dtSchedule]);
@@ -2672,22 +2712,22 @@
                                         <h2 className="text-xs text-emerald-700 uppercase tracking-widest font-black">VACCINES SCHEDULE</h2>
                                         <select className="w-full p-4 rounded-2xl border border-slate-200 text-xs font-black bg-white outline-none shadow-sm focus:ring-4 focus:ring-blue-100 transition-all" value={dtSchedule} onChange={e => setDtSchedule(e.target.value)}>
                                             <option value="none">-- บาดทะยัก (dT) --</option>
-                                            <option value="dT_booster">dT : กระตุ้น 1 เข็ม</option>
-                                            <option value="dT_new">dT : เริ่มฉีดใหม่ (3 เข็ม)</option>
+                                            <option value="dT_booster">dT : กระตุ้น 1 เข็ม (IM 0.5 ml.)</option>
+                                            <option value="dT_new">dT : เริ่มฉีดใหม่ 3 เข็ม (IM 0.5 ml.)</option>
                                         </select>
                                         <select className="w-full p-4 rounded-2xl border border-slate-200 text-xs font-black bg-white outline-none shadow-sm focus:ring-4 focus:ring-blue-100 transition-all" value={pcecSchedule} onChange={e => setPcecSchedule(e.target.value)}>
                                             <option value="none">-- พิษสุนัขบ้า (Rabies Vaccine) --</option>
                                             <optgroup label="Initial Course">
-                                                <option value="PCEC_IM_Essen">IM Essen (0, 3, 7, 14, 28)</option>
-                                                <option value="PCEC_ID_TRC">ID Modified TRC (0, 3, 7, 28)</option>
+                                                <option value="PCEC_IM_Essen">IM Essen (0, 3, 7, 14, 28) — IM 0.5 ml. 1 จุด</option>
+                                                <option value="PCEC_ID_TRC">ID Modified TRC (0, 3, 7, 28) — ID 0.1 ml. 2 จุด</option>
                                             </optgroup>
                                             <optgroup label="Booster (น้อยกว่า 6 เดือน)">
-                                                <option value="PCEC_booster_lt_6m_IM">IM (0.5 ml) - Day 0</option>
-                                                <option value="PCEC_booster_lt_6m_ID">ID (0.1 ml) - Day 0</option>
+                                                <option value="PCEC_booster_lt_6m_IM">IM 0.5 ml. 1 จุด - Day 0</option>
+                                                <option value="PCEC_booster_lt_6m_ID">ID 0.1 ml. 1 จุด - Day 0</option>
                                             </optgroup>
                                             <optgroup label="Booster (มากกว่า 6 เดือน)">
-                                                <option value="PCEC_booster_gt_6m_IM">IM (0.5 ml) - Day 0, 3</option>
-                                                <option value="PCEC_booster_gt_6m_ID">ID (0.1 ml) - Day 0, 3</option>
+                                                <option value="PCEC_booster_gt_6m_IM">IM 0.5 ml. 1 จุด - Day 0, 3</option>
+                                                <option value="PCEC_booster_gt_6m_ID">ID 0.1 ml. 1 จุด - Day 0, 3</option>
                                             </optgroup>
                                         </select>
                                     </div>
